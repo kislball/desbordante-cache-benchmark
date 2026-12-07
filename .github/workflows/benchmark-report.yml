@@ -1,0 +1,37 @@
+name: Cache benchmark report
+
+on:
+  workflow_run:
+    workflows: [Desbordante cache benchmark]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: Benchmark workflow run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Summarize benchmark timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run-id }}
+        run: |
+          python3 .github/scripts/cache-benchmark-report.py "$RUN_ID" --repo "$GITHUB_REPOSITORY" | tee "$GITHUB_STEP_SUMMARY" cache-benchmark-report.md
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cache-benchmark-report
+          path: cache-benchmark-report.md
