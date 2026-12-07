@@ -110,7 +110,7 @@ def main():
 
     def get_log(job_id):
         try:
-            return api(f"{endpoint}/jobs/{job_id}/logs")
+            return api("--allow-escape-sequences", f"{endpoint}/jobs/{job_id}/logs")
         except subprocess.CalledProcessError:
             print(f"Log unavailable for job {job_id}; see the job link", file=sys.stderr)
             return ""

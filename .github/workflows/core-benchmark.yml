@@ -30,7 +30,7 @@ jobs:
       - name: Checkout workload
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.mode == 'original' && (inputs.seed && '02cda7fe2a740bd085d3f51d03faf5a613033aa1' || '95a14f9c3f26d8ea57597ad5792fe0220ea4a665') || (inputs.seed && 'e734452f8ad4dee3127795fec53b21adbcef5d16' || '455c73eb98b657120bd943927069e3a0739e318a') }}
+          ref: ${{ inputs.mode == 'original' && (inputs.seed && '02cda7fe2a740bd085d3f51d03faf5a613033aa1' || '95a14f9c3f26d8ea57597ad5792fe0220ea4a665') || (inputs.seed && 'e734452f8ad4dee3127795fec53b21adbcef5d16' || 'df642847c4cc071201f03284cbcb026596ccf54f') }}
           persist-credentials: false
 
       - name: Install system tools
