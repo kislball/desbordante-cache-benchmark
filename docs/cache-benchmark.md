@@ -1,0 +1,13 @@
+# Desbordante Release CI cache benchmark
+
+This standalone repository tests the HUE-Span patch from [upstream PR #860](https://github.com/Desbordante/desbordante-core/pull/860) (`725e3454`, diff relative to `c6a5898a`). The [upstream core run](https://github.com/Desbordante/desbordante-core/actions/runs/40401382314) passed all 12 jobs. Its timings are context only.
+
+| Configuration | Pre-PR base | Timed PR replay | Cache policy |
+| --- | --- | --- | --- |
+| Original | `02cda7fe` | `95a14f9c` | Restore Boost and CPM sources; rebuild Boost and project |
+| Integration, off | `e734452f` | `455c73eb` | Disable vcpkg binary caching and compiler caching |
+| Integration, warm | `e734452f` | `455c73eb` | Restore vcpkg binaries and ccache objects seeded on the pre-PR base |
+
+Run `benchmark.yml` manually on `main`. Two seed jobs run first; three rounds then compare all three configurations on fresh GitHub-hosted Ubuntu 24.04 x64 runners. The first round also validates that the replayed PR passes in each configuration. Later rounds depend on it. Each round tests the same Release preset using GCC 14, four parallel build jobs, and four parallel test jobs. The workflow logs the runner image and compiler identity. Seeds use run-specific keys and measured jobs never save to those keys. The warm arm must actually restore vcpkg packages without building any, and report nonzero compiler cache hits. Use a new dispatch for a new experiment rather than rerunning seed jobs with the same keys.
+
+Compare original against warm for end-to-end benefit; compare integration off against warm to isolate the cache benefit within the integration. Use job `started_at` to `completed_at` for total runtime (including setup and cache overhead, excluding queue delay), and job steps for the setup, configure, build, and test breakdown. Report the median and range of the three runs per mode. This only measures the Linux/GCC Release core job, not the entire upstream CI suite.

@@ -1,0 +1,198 @@
+name: Release build and test
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      seed:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Ubuntu 24.04 / GCC 14 / Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      CACHE_KEY: dsb-v1-${{ github.run_id }}-ubuntu24-x64-gcc14
+    steps:
+      - name: Checkout workload
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.mode == 'original' && (inputs.seed && '02cda7fe2a740bd085d3f51d03faf5a613033aa1' || '95a14f9c3f26d8ea57597ad5792fe0220ea4a665') || (inputs.seed && 'e734452f8ad4dee3127795fec53b21adbcef5d16' || '455c73eb98b657120bd943927069e3a0739e318a') }}
+          persist-credentials: false
+
+      - name: Install system tools
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          packages=(cmake ninja-build python3 python3-venv gcc-14 g++-14)
+          if [[ "$MODE" != original ]]; then
+            packages+=(pkg-config curl zip unzip)
+          fi
+          sudo apt-get update -y
+          sudo apt-get install -y "${packages[@]}"
+          {
+            echo '```text'
+            git log -1 --format='%H %s'
+            echo "Runner image: $ImageOS/$ImageVersion; available CPUs: $(nproc)"
+            "$CXX" --version
+            sha256sum "$(readlink -f "$(command -v "$CXX")")"
+            cmake --version
+            ninja --version
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore original dependency sources
+        if: inputs.mode == 'original' && !inputs.seed
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            lib/boost
+            cmake/cpm-cache
+          key: ${{ env.CACHE_KEY }}-original
+          fail-on-cache-miss: true
+
+      - name: Download Boost source
+        if: inputs.mode == 'original' && inputs.seed
+        run: |
+          archive=boost_1_85_0.tar.gz
+          curl -fsSL --retry 4 "https://archives.boost.io/release/1.85.0/source/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "be0d91732d5b0cc6fbb275c7939974457e79b54d6f07ce2e3dfdd68bef883b0b  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p lib/boost
+          tar -xzf "$RUNNER_TEMP/$archive" -C lib/boost --strip-components=1
+
+      - name: Build and install Boost
+        if: inputs.mode == 'original'
+        working-directory: lib/boost
+        run: |
+          # Keep the source cache free of machine-specific Boost build outputs.
+          cp -a . "$RUNNER_TEMP/boost-build"
+          cd "$RUNNER_TEMP/boost-build"
+          ./bootstrap.sh --with-libraries=container,thread,graph
+          echo 'using gcc : 14 : g++-14 ;' > "$RUNNER_TEMP/boost-user-config.jam"
+          sudo ./b2 install --prefix=/usr -j4 --user-config="$RUNNER_TEMP/boost-user-config.jam" toolset=gcc-14
+
+      - name: Restore vcpkg binary packages
+        if: inputs.mode == 'warm' && !inputs.seed
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: ${{ env.CACHE_KEY }}-vcpkg
+          fail-on-cache-miss: true
+
+      - name: Bootstrap vcpkg
+        if: inputs.mode != 'original'
+        env:
+          MODE: ${{ inputs.mode }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          case "$MODE:$SEED" in
+            warm:true) binaries="clear;files,$RUNNER_TEMP/vcpkg-binary-cache,readwrite" ;;
+            warm:false) binaries="clear;files,$RUNNER_TEMP/vcpkg-binary-cache,read" ;;
+            cold:false) binaries=clear ;;
+            *) exit 2 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/vcpkg-binary-cache"
+          printf '%s\n' "VCPKG_ROOT=$VCPKG_ROOT" "VCPKG_BINARY_SOURCES=$binaries" >> "$GITHUB_ENV"
+          bash .github/scripts/bootstrap-vcpkg.sh
+
+      - name: Install ccache
+        if: inputs.mode == 'warm'
+        run: |
+          release=ccache-4.14.3-linux-x86_64-musl-static
+          archive="$RUNNER_TEMP/$release.tar.gz"
+          curl -fsSL --retry 4 "https://github.com/ccache/ccache/releases/download/v4.14.3/$release.tar.gz" -o "$archive"
+          echo "e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/ccache-bin" "$RUNNER_TEMP/ccache-cache"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/ccache-bin" --strip-components=1 "$release/ccache"
+          echo "$RUNNER_TEMP/ccache-bin" >> "$GITHUB_PATH"
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache-cache"
+            echo 'CCACHE_MAXSIZE=500M'
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=$RUNNER_TEMP/ccache-bin/ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore compiler objects
+        if: inputs.mode == 'warm' && !inputs.seed
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/ccache-cache
+          key: ${{ env.CACHE_KEY }}-ccache
+          fail-on-cache-miss: true
+
+      - name: Configure
+        run: |
+          if [[ -n "${CCACHE_DIR:-}" ]]; then ccache --zero-stats; fi
+          cmake --preset release 2>&1 | tee "$RUNNER_TEMP/configure.log"
+
+      - name: Build
+        run: cmake --build --preset release
+
+      - name: Test
+        run: ctest --preset release -j 4 --no-tests=error --output-on-failure
+
+      - name: Verify cache behavior
+        if: inputs.mode != 'original'
+        env:
+          MODE: ${{ inputs.mode }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          log="$RUNNER_TEMP/configure.log"
+          restored=$(awk -v path="$RUNNER_TEMP/vcpkg-binary-cache" '/^Restored [0-9]+ package\(s\) from / && index($0, path) {sum += $2} END {print sum+0}' "$log")
+          built=$(grep -c '^Building .*\.\.\.$' "$log" || true)
+          echo "vcpkg packages restored: $restored; packages built: $built" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$MODE" == cold ]]; then
+            test "$restored" -eq 0
+            test "$built" -gt 0
+            if grep -Eq '^CMAKE_CXX_COMPILER_LAUNCHER:[^=]*=.+$' build/release/CMakeCache.txt; then
+              echo 'Unexpected compiler launcher in the cache-off build' >&2
+              exit 1
+            fi
+          else
+            {
+              echo '```text'
+              ccache --show-stats
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ "$SEED" == false ]]; then
+              test "$restored" -gt 0
+              test "$built" -eq 0
+              ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" {hits += $2} END {exit(hits == 0)}'
+            fi
+          fi
+
+      - name: Save original dependency sources
+        if: inputs.mode == 'original' && inputs.seed
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            lib/boost
+            cmake/cpm-cache
+          key: ${{ env.CACHE_KEY }}-original
+
+      - name: Save vcpkg binary packages
+        if: inputs.mode == 'warm' && inputs.seed
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: ${{ env.CACHE_KEY }}-vcpkg
+
+      - name: Save compiler objects
+        if: inputs.mode == 'warm' && inputs.seed
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/ccache-cache
+          key: ${{ env.CACHE_KEY }}-ccache
