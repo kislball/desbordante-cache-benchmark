@@ -467,7 +467,7 @@ desbordante_add_test(
     ${DESBORDANTE_PREFIX}::algos
     ${DESBORDANTE_PREFIX}::testlib::common
     spdlog::spdlog_header_only
-    gmock
+    GTest::gmock
     Boost::headers
 )
 
