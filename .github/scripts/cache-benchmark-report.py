@@ -9,7 +9,6 @@ import statistics
 import subprocess
 import sys
 
-MODES = ("original", "cold", "warm")
 FIELDS = ("Total", "Setup", "Configure", "Build", "Test", "Other")
 
 
@@ -52,7 +51,12 @@ def render(run, jobs, get_log):
     print("# Desbordante Release CI cache benchmark")
     print(f"\n[GitHub Actions run]({run['html_url']}) · {run['status']}: {run.get('conclusion') or 'not yet concluded'}")
     print("\nJob runtime excludes queue time. Setup includes checkout, tools, dependency preparation before CMake, and cache restores. Other includes verification and runner cleanup.")
-    measured = {mode: {} for mode in MODES}
+    ccache_only = run.get("path", "").split("@", 1)[0].endswith("/ccache-benchmark.yml")
+    modes = ("vcpkg", "warm") if ccache_only else ("original", "cold", "warm")
+    if ccache_only:
+        print("\nBoth arms restore the same vcpkg binary cache. `vcpkg` disables ccache; `warm` enables and restores it.")
+    measured = {mode: {} for mode in modes}
+    mode_pattern = "|".join(modes)
     details = []
     images, compilers = set(), set()
     print("\n| Job | Result | " + " | ".join(FIELDS) + " |")
@@ -61,7 +65,7 @@ def render(run, jobs, get_log):
         name = job["name"].split(" / ")[0]
         label = f"[{name}]({job['html_url']})"
         status = job["conclusion"] or job["status"]
-        match = re.fullmatch(r"Round ([123]) \((original|cold|warm)\)", name)
+        match = re.fullmatch(rf"Round ([123]) \(({mode_pattern})\)", name)
         values = ["—"] * len(FIELDS)
         if match and status == "success":
             round_no, mode = match.groups()
@@ -85,7 +89,7 @@ def render(run, jobs, get_log):
     if len(images) > 1 or len(compilers) > 1:
         print("\n**Caution:** Runner images or GCC checksums differed across trials.")
     if run["conclusion"] != "success" or not all(len(rows) == 3 for rows in measured.values()):
-        print("\nNo final savings estimate: all nine measurements must pass.")
+        print(f"\nNo final savings estimate: all {len(modes) * 3} measurements must pass.")
         return
     print("\n## Job runtime summary\n\n| Mode | Median | Range |\n|---|---:|---:|")
     medians = {}
@@ -93,10 +97,17 @@ def render(run, jobs, get_log):
         totals = [values[0] for values in rows.values()]
         medians[mode] = statistics.median(totals)
         print(f"| {mode} | {duration(medians[mode])} | {duration(min(totals))}–{duration(max(totals))} |")
-    for mode, label in (("original", "Net CI savings"), ("cold", "Savings from caches within the integration")):
+    comparisons = (("vcpkg", "Net ccache savings"),) if ccache_only else (
+        ("original", "Net CI savings"), ("cold", "Savings from caches within the integration")
+    )
+    for mode, label in comparisons:
         delta = medians[mode] - medians["warm"]
         sign = "−" if delta < 0 else ""
         print(f"\n- **{label}:** {sign}{duration(abs(delta))} ({delta / medians[mode]:.1%}) relative to {mode}.")
+    if ccache_only:
+        paired = [measured["vcpkg"][i][0] - measured["warm"][i][0] for i in ("1", "2", "3")]
+        print("\nPaired total runtime savings by round (positive means ccache was faster): "
+              + ", ".join(f"{delta:+d}s" for delta in paired) + ".")
 
 
 def main():

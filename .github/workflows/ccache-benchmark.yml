@@ -1,0 +1,52 @@
+name: Desbordante ccache-only comparison
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    name: Seed (warm)
+    uses: ./.github/workflows/core-benchmark.yml
+    with:
+      mode: warm
+      seed: true
+      revision: e01a97d1e6d073517446f82fc1add19bbbd0bb16
+
+  round-1:
+    name: Round 1 (${{ matrix.mode }})
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [vcpkg, warm]
+    uses: ./.github/workflows/core-benchmark.yml
+    with:
+      mode: ${{ matrix.mode }}
+      revision: e734452f8ad4dee3127795fec53b21adbcef5d16
+
+  round-2:
+    name: Round 2 (${{ matrix.mode }})
+    needs: round-1
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [warm, vcpkg]
+    uses: ./.github/workflows/core-benchmark.yml
+    with:
+      mode: ${{ matrix.mode }}
+      revision: e734452f8ad4dee3127795fec53b21adbcef5d16
+
+  round-3:
+    name: Round 3 (${{ matrix.mode }})
+    needs: round-2
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [vcpkg, warm]
+    uses: ./.github/workflows/core-benchmark.yml
+    with:
+      mode: ${{ matrix.mode }}
+      revision: e734452f8ad4dee3127795fec53b21adbcef5d16

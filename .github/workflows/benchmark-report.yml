@@ -2,7 +2,7 @@ name: Cache benchmark report
 
 on:
   workflow_run:
-    workflows: [Desbordante cache benchmark]
+    workflows: [Desbordante cache benchmark, Desbordante ccache-only comparison]
     types: [completed]
     branches: [main]
   workflow_dispatch:

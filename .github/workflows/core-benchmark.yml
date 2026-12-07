@@ -9,6 +9,10 @@ on:
       seed:
         type: boolean
         default: false
+      revision:
+        description: Optional pinned workload commit (defaults to the HUE-Span benchmark)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,7 +34,7 @@ jobs:
       - name: Checkout workload
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.mode == 'original' && (inputs.seed && '02cda7fe2a740bd085d3f51d03faf5a613033aa1' || '95a14f9c3f26d8ea57597ad5792fe0220ea4a665') || (inputs.seed && 'e734452f8ad4dee3127795fec53b21adbcef5d16' || 'df642847c4cc071201f03284cbcb026596ccf54f') }}
+          ref: ${{ inputs.revision || (inputs.mode == 'original' && (inputs.seed && '02cda7fe2a740bd085d3f51d03faf5a613033aa1' || '95a14f9c3f26d8ea57597ad5792fe0220ea4a665') || (inputs.seed && 'e734452f8ad4dee3127795fec53b21adbcef5d16' || 'df642847c4cc071201f03284cbcb026596ccf54f')) }}
           persist-credentials: false
 
       - name: Install system tools
@@ -85,7 +89,7 @@ jobs:
           sudo ./b2 install --prefix=/usr -j4 --user-config="$RUNNER_TEMP/boost-user-config.jam" toolset=gcc-14
 
       - name: Restore vcpkg binary packages
-        if: inputs.mode == 'warm' && !inputs.seed
+        if: (inputs.mode == 'warm' || inputs.mode == 'vcpkg') && !inputs.seed
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
@@ -101,7 +105,7 @@ jobs:
           export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
           case "$MODE:$SEED" in
             warm:true) binaries="clear;files,$RUNNER_TEMP/vcpkg-binary-cache,readwrite" ;;
-            warm:false) binaries="clear;files,$RUNNER_TEMP/vcpkg-binary-cache,read" ;;
+            warm:false|vcpkg:false) binaries="clear;files,$RUNNER_TEMP/vcpkg-binary-cache,read" ;;
             cold:false) binaries=clear ;;
             *) exit 2 ;;
           esac
@@ -157,21 +161,21 @@ jobs:
           if [[ "$MODE" == cold ]]; then
             test "$restored" -eq 0
             test "$built" -gt 0
-            if grep -Eq '^CMAKE_CXX_COMPILER_LAUNCHER:[^=]*=.+$' build/release/CMakeCache.txt; then
-              echo 'Unexpected compiler launcher in the cache-off build' >&2
-              exit 1
-            fi
-          else
+          elif [[ "$SEED" == false ]]; then
+            test "$restored" -gt 0
+            test "$built" -eq 0
+          fi
+          if [[ "$MODE" == warm ]]; then
             {
               echo '```text'
-              ccache --show-stats
+              ccache --show-stats --verbose
               echo '```'
             } | tee -a "$GITHUB_STEP_SUMMARY"
-            if [[ "$SEED" == false ]]; then
-              test "$restored" -gt 0
-              test "$built" -eq 0
-              ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" {hits += $2} END {exit(hits == 0)}'
-            fi
+            # Zero hits is a valid result, but ccache must have seen the compile commands.
+            ccache --print-stats | awk '$1 ~ /^(direct_cache_hit|preprocessed_cache_hit|cache_miss)$/ {lookups += $2} END {exit(lookups == 0)}'
+          elif grep -Eq '^CMAKE_CXX_COMPILER_LAUNCHER:[^=]*=.+$' build/release/CMakeCache.txt; then
+            echo 'Unexpected compiler launcher in the cache-off build' >&2
+            exit 1
           fi
 
       - name: Save original dependency sources
