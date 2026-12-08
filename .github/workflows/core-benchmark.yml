@@ -13,6 +13,10 @@ on:
         description: Optional pinned workload commit (defaults to the HUE-Span benchmark)
         type: string
         default: ''
+      native:
+        description: Whether project compilation uses -march=native
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -29,6 +33,7 @@ jobs:
       CC: gcc-14
       CXX: g++-14
       CMAKE_BUILD_PARALLEL_LEVEL: 4
+      NATIVE: ${{ inputs.native && 'ON' || 'OFF' }}
       CACHE_KEY: dsb-v1-${{ github.run_id }}-ubuntu24-x64-gcc14
     steps:
       - name: Checkout workload
@@ -47,10 +52,17 @@ jobs:
           fi
           sudo apt-get update -y
           sudo apt-get install -y "${packages[@]}"
+          cpu_model=$(LC_ALL=C lscpu | awk -F: '$1 == "Model name" {sub(/^[[:space:]]+/, "", $2); print $2}')
+          native_target=$(LC_ALL=C "$CXX" -Q --help=target -march=native -x c++ -c /dev/null -o /dev/null)
+          arch_tune=$(awk '$1 == "-march=" || $1 == "-mtune=" {print $1 $2}' <<<"$native_target" | paste -sd ' ' -)
+          target_hash=$(sha256sum <<<"$native_target" | cut -d ' ' -f1)
           {
             echo '```text'
             git log -1 --format='%H %s'
             echo "Runner image: $ImageOS/$ImageVersion; available CPUs: $(nproc)"
+            echo "Runner CPU model: $cpu_model"
+            echo "GCC native target: $arch_tune (sha256=$target_hash)"
+            echo "DESBORDANTE_BUILD_NATIVE: $NATIVE"
             "$CXX" --version
             sha256sum "$(readlink -f "$(command -v "$CXX")")"
             cmake --version
@@ -140,7 +152,12 @@ jobs:
       - name: Configure
         run: |
           if [[ -n "${CCACHE_DIR:-}" ]]; then ccache --zero-stats; fi
-          cmake --preset release 2>&1 | tee "$RUNNER_TEMP/configure.log"
+          cmake --preset release -DDESBORDANTE_BUILD_NATIVE="$NATIVE" 2>&1 | tee "$RUNNER_TEMP/configure.log"
+          grep -Fxq "DESBORDANTE_BUILD_NATIVE:BOOL=$NATIVE" build/release/CMakeCache.txt
+          if [[ "$NATIVE" == OFF ]] && grep -Fq -- '-march=native' build/release/compile_commands.json; then
+            echo 'Unexpected -march=native in compilation commands' >&2
+            exit 1
+          fi
 
       - name: Build
         run: cmake --build --preset release

@@ -47,6 +47,15 @@ def log_metadata(log):
     return tuple(m.groups() if m else () for m in (image, compiler, vcpkg, ccache))
 
 
+def runner_cpu(log):
+    cpu = re.search(r"Z Runner CPU model: ([^\r\n]+)", log)
+    target = re.search(r"Z GCC native target: (.*?) \(sha256=([a-f0-9]{64})\)", log)
+    native = re.search(r"Z DESBORDANTE_BUILD_NATIVE: (ON|OFF)\b", log)
+    if cpu and target and native:
+        return cpu[1], target[1], target[2][:12], native[1]
+    return ()
+
+
 def render(run, jobs, get_log):
     print("# Desbordante Release CI cache benchmark")
     print(f"\n[GitHub Actions run]({run['html_url']}) · {run['status']}: {run.get('conclusion') or 'not yet concluded'}")
@@ -58,6 +67,7 @@ def render(run, jobs, get_log):
     measured = {mode: {} for mode in modes}
     mode_pattern = "|".join(modes)
     details = []
+    hardware = []
     images, compilers = set(), set()
     print("\n| Job | Result | " + " | ".join(FIELDS) + " |")
     print("|---|---|" + "---:|" * len(FIELDS))
@@ -67,12 +77,17 @@ def render(run, jobs, get_log):
         status = job["conclusion"] or job["status"]
         match = re.fullmatch(rf"Round ([123]) \(({mode_pattern})\)", name)
         values = ["—"] * len(FIELDS)
+        log = ""
+        if status == "success" and (match or (ccache_only and name.startswith("Seed"))):
+            log = get_log(job["id"])
+            if ccache_only and (cpu := runner_cpu(log)):
+                hardware.append((label, *cpu))
         if match and status == "success":
             round_no, mode = match.groups()
             row = timings(job)
             measured[mode][round_no] = row
             values = list(map(duration, row))
-            image, compiler, vcpkg, ccache = log_metadata(get_log(job["id"]))
+            image, compiler, vcpkg, ccache = log_metadata(log)
             if image:
                 images.update(image)
             if compiler:
@@ -84,6 +99,11 @@ def render(run, jobs, get_log):
         print(f"| {label} | {status} | " + " | ".join(values) + " |")
     if details:
         print("\n## Cache evidence\n\n" + "\n".join(details))
+    if hardware:
+        print("\n## Runner hardware\n\n| Job | CPU model | GCC native probe | Target hash prefix | Build native |")
+        print("|---|---|---|---|---|")
+        for row in hardware:
+            print("| " + " | ".join(str(value).replace("|", "\\|") for value in row) + " |")
     if images:
         print(f"\nRunner images: {', '.join(sorted(images))}.")
     if len(images) > 1 or len(compilers) > 1:

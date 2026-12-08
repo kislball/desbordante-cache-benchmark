@@ -2,6 +2,11 @@ name: Desbordante ccache-only comparison
 
 on:
   workflow_dispatch:
+    inputs:
+      native:
+        description: Enable DESBORDANTE_BUILD_NATIVE in the seed and both arms
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +19,7 @@ jobs:
       mode: warm
       seed: true
       revision: e01a97d1e6d073517446f82fc1add19bbbd0bb16
+      native: ${{ inputs.native }}
 
   round-1:
     name: Round 1 (${{ matrix.mode }})
@@ -26,6 +32,7 @@ jobs:
     with:
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
+      native: ${{ inputs.native }}
 
   round-2:
     name: Round 2 (${{ matrix.mode }})
@@ -38,6 +45,7 @@ jobs:
     with:
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
+      native: ${{ inputs.native }}
 
   round-3:
     name: Round 3 (${{ matrix.mode }})
@@ -50,3 +58,4 @@ jobs:
     with:
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
+      native: ${{ inputs.native }}
