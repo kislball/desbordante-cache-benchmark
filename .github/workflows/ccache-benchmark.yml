@@ -1,5 +1,5 @@
 name: Desbordante ccache-only comparison
-run-name: "${{ inputs.toolchain }} / native=${{ inputs.native }} / CFD verifier"
+run-name: "${{ inputs.toolchain }} / native=${{ inputs.native }} / cold=${{ inputs.include_cold }} / CFD verifier"
 
 on:
   workflow_dispatch:
@@ -9,8 +9,12 @@ on:
         type: choice
         options: [gcc-14, llvm-clang-23, apple-clang]
         default: gcc-14
+      include_cold:
+        description: Also measure a build without either cache in every round
+        type: boolean
+        default: false
       native:
-        description: Enable DESBORDANTE_BUILD_NATIVE in the seed and both arms
+        description: Enable DESBORDANTE_BUILD_NATIVE in the seed and all trials
         type: boolean
         default: false
 
@@ -34,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [vcpkg, warm]
+        mode: ${{ fromJSON(inputs.include_cold && '["cold","vcpkg","warm"]' || '["vcpkg","warm"]') }}
     uses: ./.github/workflows/core-benchmark.yml
     with:
       mode: ${{ matrix.mode }}
@@ -48,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [warm, vcpkg]
+        mode: ${{ fromJSON(inputs.include_cold && '["vcpkg","warm","cold"]' || '["warm","vcpkg"]') }}
     uses: ./.github/workflows/core-benchmark.yml
     with:
       mode: ${{ matrix.mode }}
@@ -62,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [vcpkg, warm]
+        mode: ${{ fromJSON(inputs.include_cold && '["warm","cold","vcpkg"]' || '["vcpkg","warm"]') }}
     uses: ./.github/workflows/core-benchmark.yml
     with:
       toolchain: ${{ inputs.toolchain }}

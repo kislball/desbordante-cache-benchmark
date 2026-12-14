@@ -66,7 +66,10 @@ def render(run, jobs, get_log):
     modes = ("vcpkg", "warm") if ccache_only else ("original", "cold", "warm")
     if ccache_only:
         print(f"\nConfiguration: {run.get('display_title', 'ccache comparison')}")
-        print("\nBoth arms restore the same vcpkg binary cache. `vcpkg` disables ccache; `warm` enables and restores it.")
+        if any(' (cold) /' in job['name'] for job in jobs) or 'cold=true' in run.get('display_title', ''):
+            modes = ('cold', *modes)
+            print("\n`cold` disables both compiler caching and vcpkg binary caching.")
+        print("\n`vcpkg` and `warm` restore the same vcpkg binaries. Only `warm` restores compiler objects.")
     measured = {mode: {} for mode in modes}
     mode_pattern = "|".join(modes)
     details = []
@@ -120,11 +123,14 @@ def render(run, jobs, get_log):
         totals = [values[0] for values in rows.values()]
         medians[mode] = statistics.median(totals)
         print(f"| {mode} | {duration(medians[mode])} | {duration(min(totals))}–{duration(max(totals))} |")
-    comparisons = (("vcpkg", "Net ccache savings"),) if ccache_only else (
-        ("original", "Net CI savings"), ("cold", "Savings from caches within the integration")
-    )
-    for mode, label in comparisons:
-        delta = medians[mode] - medians["warm"]
+    comparisons = [("vcpkg", "warm", "Net ccache savings")] if ccache_only else [
+        ("original", "warm", "Net CI savings"), ("cold", "warm", "Savings from caches within the integration")
+    ]
+    if ccache_only and 'cold' in modes:
+        comparisons.extend([('cold', 'vcpkg', 'vcpkg binary cache savings'),
+                            ('cold', 'warm', 'Combined cache savings')])
+    for mode, target, label in comparisons:
+        delta = medians[mode] - medians[target]
         sign = "−" if delta < 0 else ""
         print(f"\n- **{label}:** {sign}{duration(abs(delta))} ({delta / medians[mode]:.1%}) relative to {mode}.")
     if ccache_only:
