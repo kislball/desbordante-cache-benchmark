@@ -3,6 +3,9 @@ name: Release build and test
 on:
   workflow_call:
     inputs:
+      toolchain:
+        type: string
+        default: gcc-14
       mode:
         type: string
         required: true
@@ -23,18 +26,17 @@ permissions:
 
 jobs:
   release:
-    name: Ubuntu 24.04 / GCC 14 / Release
-    runs-on: ubuntu-24.04
+    name: ${{ inputs.toolchain }} / Release
+    runs-on: ${{ inputs.toolchain == 'apple-clang' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     defaults:
       run:
         shell: bash
     env:
-      CC: gcc-14
-      CXX: g++-14
+      TOOLCHAIN: ${{ inputs.toolchain }}
       CMAKE_BUILD_PARALLEL_LEVEL: 4
       NATIVE: ${{ inputs.native && 'ON' || 'OFF' }}
-      CACHE_KEY: dsb-v1-${{ github.run_id }}-ubuntu24-x64-gcc14
+      CACHE_KEY: dsb-v2-${{ github.run_id }}-${{ inputs.toolchain }}-native-${{ inputs.native }}
     steps:
       - name: Checkout workload
         uses: actions/checkout@v6
@@ -46,25 +48,49 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
         run: |
-          packages=(cmake ninja-build python3 python3-venv gcc-14 g++-14)
-          if [[ "$MODE" != original ]]; then
-            packages+=(pkg-config curl zip unzip)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install cmake ninja pkgconf --formula
+            CC=clang
+            CXX=clang++
+            cpu_model=$(sysctl -n machdep.cpu.brand_string)
+          else
+            packages=(cmake ninja-build python3 python3-venv)
+            if [[ "$MODE" != original ]]; then packages+=(pkg-config curl zip unzip); fi
+            if [[ "$TOOLCHAIN" == gcc-14 ]]; then packages+=(gcc-14 g++-14); fi
+            sudo apt-get update -y
+            sudo apt-get install -y "${packages[@]}"
+            if [[ "$TOOLCHAIN" == llvm-clang-23 ]]; then
+              curl -fsSL --retry 4 https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+              sudo bash "$RUNNER_TEMP/llvm.sh" 23 all
+              CC=clang-23
+              CXX=clang++-23
+              printf '%s\n' 'CXXFLAGS=-stdlib=libc++' 'LDFLAGS=-stdlib=libc++ -lc++abi' >> "$GITHUB_ENV"
+            else
+              CC=gcc-14
+              CXX=g++-14
+            fi
+            cpu_model=$(LC_ALL=C lscpu | awk -F: '$1 == "Model name" {sub(/^[[:space:]]+/, "", $2); print $2}')
           fi
-          sudo apt-get update -y
-          sudo apt-get install -y "${packages[@]}"
-          cpu_model=$(LC_ALL=C lscpu | awk -F: '$1 == "Model name" {sub(/^[[:space:]]+/, "", $2); print $2}')
-          native_target=$(LC_ALL=C "$CXX" -Q --help=target -march=native -x c++ -c /dev/null -o /dev/null)
-          arch_tune=$(awk '$1 == "-march=" || $1 == "-mtune=" {print $1 $2}' <<<"$native_target" | paste -sd ' ' -)
-          target_hash=$(sha256sum <<<"$native_target" | cut -d ' ' -f1)
+          printf '%s\n' "CC=$CC" "CXX=$CXX" >> "$GITHUB_ENV"
+          if [[ "$TOOLCHAIN" == gcc-14 ]]; then
+            native_target=$(LC_ALL=C "$CXX" -Q --help=target -march=native -x c++ -c /dev/null -o /dev/null)
+            arch_tune=$(awk '$1 == "-march=" || $1 == "-mtune=" {print $1 $2}' <<<"$native_target" | paste -sd ' ' -)
+          else
+            native_target=$("$CXX" -march=native -dM -E -x c++ /dev/null | LC_ALL=C sort)
+            arch_tune=$("$CXX" -march=native -### -x c++ -c /dev/null 2>&1 | awk -F'"' '{for(i=1;i<=NF;i++) if($i=="-target-cpu") print $(i+2)}')
+          fi
+          target_hash=$(shasum -a 256 <<<"$native_target" | cut -d ' ' -f1)
           {
             echo '```text'
             git log -1 --format='%H %s'
-            echo "Runner image: $ImageOS/$ImageVersion; available CPUs: $(nproc)"
+            echo "Runner image: $ImageOS/$ImageVersion; available CPUs: $(getconf _NPROCESSORS_ONLN)"
             echo "Runner CPU model: $cpu_model"
-            echo "GCC native target: $arch_tune (sha256=$target_hash)"
+            echo "Compiler native target: $arch_tune (sha256=$target_hash)"
             echo "DESBORDANTE_BUILD_NATIVE: $NATIVE"
             "$CXX" --version
-            sha256sum "$(readlink -f "$(command -v "$CXX")")"
+            compiler_path=$(command -v "$CXX")
+            if [[ "$RUNNER_OS" == macOS ]]; then compiler_path=$(xcrun --find clang++); fi
+            echo "Compiler SHA256: $(shasum -a 256 "$compiler_path" | cut -d ' ' -f1)"
             cmake --version
             ninja --version
             echo '```'
@@ -128,10 +154,16 @@ jobs:
       - name: Install ccache
         if: inputs.mode == 'warm'
         run: |
-          release=ccache-4.14.3-linux-x86_64-musl-static
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            release=ccache-4.14.3-darwin
+            digest=764dd2a8100ff83e6bbd7b9a1e2016cc401be34bee8a70ea99698186622c34d5
+          else
+            release=ccache-4.14.3-linux-x86_64-musl-static
+            digest=e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0
+          fi
           archive="$RUNNER_TEMP/$release.tar.gz"
           curl -fsSL --retry 4 "https://github.com/ccache/ccache/releases/download/v4.14.3/$release.tar.gz" -o "$archive"
-          echo "e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0  $archive" | sha256sum --check
+          echo "$digest  $archive" | shasum -a 256 --check
           mkdir -p "$RUNNER_TEMP/ccache-bin" "$RUNNER_TEMP/ccache-cache"
           tar -xzf "$archive" -C "$RUNNER_TEMP/ccache-bin" --strip-components=1 "$release/ccache"
           echo "$RUNNER_TEMP/ccache-bin" >> "$GITHUB_PATH"

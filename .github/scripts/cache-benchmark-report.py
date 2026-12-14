@@ -41,7 +41,9 @@ def duration(seconds):
 
 def log_metadata(log):
     image = re.search(r"Z Runner image: ([^;]+);", log)
-    compiler = re.search(r"Z ([a-f0-9]{64})\s+\S*g\+\+-14\s*$", log, re.M)
+    compiler = re.search(r"Z Compiler SHA256: ([a-f0-9]{64})", log) or re.search(
+        r"Z ([a-f0-9]{64})\s+\S*g\+\+-14\s*$", log, re.M
+    )
     vcpkg = re.search(r"Z vcpkg packages restored: (\d+); packages built: (\d+)", log)
     ccache = re.search(r"Z\s*Hits:\s+(\d+)\s*/\s*(\d+)", log)
     return tuple(m.groups() if m else () for m in (image, compiler, vcpkg, ccache))
@@ -49,7 +51,7 @@ def log_metadata(log):
 
 def runner_cpu(log):
     cpu = re.search(r"Z Runner CPU model: ([^\r\n]+)", log)
-    target = re.search(r"Z GCC native target: (.*?) \(sha256=([a-f0-9]{64})\)", log)
+    target = re.search(r"Z (?:GCC|Compiler) native target: (.*?) \(sha256=([a-f0-9]{64})\)", log)
     native = re.search(r"Z DESBORDANTE_BUILD_NATIVE: (ON|OFF)\b", log)
     if cpu and target and native:
         return cpu[1], target[1], target[2][:12], native[1]
@@ -63,6 +65,7 @@ def render(run, jobs, get_log):
     ccache_only = run.get("path", "").split("@", 1)[0].endswith("/ccache-benchmark.yml")
     modes = ("vcpkg", "warm") if ccache_only else ("original", "cold", "warm")
     if ccache_only:
+        print(f"\nConfiguration: {run.get('display_title', 'ccache comparison')}")
         print("\nBoth arms restore the same vcpkg binary cache. `vcpkg` disables ccache; `warm` enables and restores it.")
     measured = {mode: {} for mode in modes}
     mode_pattern = "|".join(modes)
@@ -100,14 +103,14 @@ def render(run, jobs, get_log):
     if details:
         print("\n## Cache evidence\n\n" + "\n".join(details))
     if hardware:
-        print("\n## Runner hardware\n\n| Job | CPU model | GCC native probe | Target hash prefix | Build native |")
+        print("\n## Runner hardware\n\n| Job | CPU model | Native target probe | Target hash prefix | Build native |")
         print("|---|---|---|---|---|")
         for row in hardware:
             print("| " + " | ".join(str(value).replace("|", "\\|") for value in row) + " |")
     if images:
         print(f"\nRunner images: {', '.join(sorted(images))}.")
     if len(images) > 1 or len(compilers) > 1:
-        print("\n**Caution:** Runner images or GCC checksums differed across trials.")
+        print("\n**Caution:** Runner images or compiler checksums differed across trials.")
     if run["conclusion"] != "success" or not all(len(rows) == 3 for rows in measured.values()):
         print(f"\nNo final savings estimate: all {len(modes) * 3} measurements must pass.")
         return

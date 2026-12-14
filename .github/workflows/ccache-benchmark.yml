@@ -1,8 +1,14 @@
 name: Desbordante ccache-only comparison
+run-name: "${{ inputs.toolchain }} / native=${{ inputs.native }} / CFD verifier"
 
 on:
   workflow_dispatch:
     inputs:
+      toolchain:
+        description: Compiler and runner
+        type: choice
+        options: [gcc-14, llvm-clang-23, apple-clang]
+        default: gcc-14
       native:
         description: Enable DESBORDANTE_BUILD_NATIVE in the seed and both arms
         type: boolean
@@ -17,6 +23,7 @@ jobs:
     uses: ./.github/workflows/core-benchmark.yml
     with:
       mode: warm
+      toolchain: ${{ inputs.toolchain }}
       seed: true
       revision: e01a97d1e6d073517446f82fc1add19bbbd0bb16
       native: ${{ inputs.native }}
@@ -33,6 +40,7 @@ jobs:
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
       native: ${{ inputs.native }}
+      toolchain: ${{ inputs.toolchain }}
 
   round-2:
     name: Round 2 (${{ matrix.mode }})
@@ -46,6 +54,7 @@ jobs:
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
       native: ${{ inputs.native }}
+      toolchain: ${{ inputs.toolchain }}
 
   round-3:
     name: Round 3 (${{ matrix.mode }})
@@ -56,6 +65,7 @@ jobs:
         mode: [vcpkg, warm]
     uses: ./.github/workflows/core-benchmark.yml
     with:
+      toolchain: ${{ inputs.toolchain }}
       mode: ${{ matrix.mode }}
       revision: e734452f8ad4dee3127795fec53b21adbcef5d16
       native: ${{ inputs.native }}
